@@ -13,12 +13,6 @@ git clone https://github.com/BORONINN/test-lab-6.git
 cd test-lab-6
 ```
 
-Для версии PR 4 переключитесь на ветку:
-
-```bash
-git switch asonov-part4
-```
-
 ## Запуск тестов
 
 Команды выполняются из корня проекта. В текущей версии проходят все 56 тестов.
@@ -187,9 +181,7 @@ service = BookingService(
 
 ## PR 4 — отмена бронирований в SQLite
 
-[Изменения ветки asonov-part4](https://github.com/BORONINN/test-lab-6/compare/main...asonov-part4)
-
-Ссылка на PR будет добавлена после его создания.
+[PR 4 — отмена бронирований в SQLite](https://github.com/BORONINN/test-lab-6/pull/4)
 
 В SQLite реализован `update_status`. Проверка ожидаемого статуса и его изменение выполняются в одной транзакции `BEGIN IMMEDIATE`. При одновременной отмене один запрос успешен, второй получает `BookingCancellationError`. Остальные поля брони сохраняются, при ошибке изменения откатываются.
 
