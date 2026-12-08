@@ -212,16 +212,4 @@ service = BookingService(
 | Green | [implement sqlite cancellation](https://github.com/BORONINN/test-lab-6/commit/5174a3ddb41147e86da78209fa46290314476222) | Все 8 тестов проходят. |
 | Refactor | [simplify test setup](https://github.com/BORONINN/test-lab-6/commit/7c3ac47208c6020f898d688df3af84167d9a9f25) | Повторяющаяся настройка сервиса вынесена в общий метод. Все 8 тестов проходят. |
 
-Проверить этапы локально можно командами:
-
-```bash
-git switch --detach 78b1090
-python -m unittest tests.test_system -v
-git switch --detach 5174a3d
-python -m unittest tests.test_system -v
-git switch --detach 7c3ac47
-python -m unittest tests.test_system -v
-git switch asonov-part4
-```
-
 Итоговый коммит реализации: [`d5ff34d7eb8d5e6de919fde66f4101f745e07870`](https://github.com/BORONINN/test-lab-6/commit/d5ff34d7eb8d5e6de919fde66f4101f745e07870). В нём добавлен обычный запуск через `create_service`. На этой версии проходят все 56 тестов проекта.
