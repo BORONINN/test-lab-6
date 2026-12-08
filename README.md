@@ -109,6 +109,9 @@ python -m unittest tests.test_service tests.test_cancellation tests.test_notific
 # Contract
 python -m unittest tests.test_contracts -v
 
+# System (SQLite)
+python -m unittest tests.test_system -v
+
 # Все имеющиеся тесты
 python -m unittest discover -v
 ```
@@ -125,3 +128,32 @@ python -m unittest discover -v
 - [test: separate booking API scenarios](https://github.com/BORONINN/test-lab-6/commit/1fe075cec2044cbcfddf7479375d8b980e7b4a9a).
 
 Проверенный коммит реализации: `1fe075cec2044cbcfddf7479375d8b980e7b4a9a`.
+
+## Хранилище SQLite (PR 3)
+
+`SqliteBookingRepository(database_path, room_ids=...)` создаёт файл SQLite, таблицы `rooms` и `bookings`, регистрирует комнаты. `SqliteBookingRepository.reopen(database_path)` открывает существующую базу без повторной регистрации комнат.
+
+Метод `add` проверяет комнату и пересечение с активными бронями в одной транзакции (`BEGIN IMMEDIATE`). Реализованы `get` и `list_for_room`. Обновление статуса (`update_status`) — в PR 4.
+
+```python
+from booking import BookingService, SqliteBookingRepository
+from unittest.mock import create_autospec
+from booking import NotificationService
+
+repository = SqliteBookingRepository("bookings.sqlite", room_ids=["room1", "room2"])
+service = BookingService(
+    repository,
+    notification_service=create_autospec(NotificationService, instance=True),
+)
+```
+
+## Тесты PR 3 (system)
+
+| Сценарий | Что проверяется |
+| --- | --- |
+| S2 | Пересечение в одной комнате отклоняется; соседний интервал и та же полоса в другой комнате создаются. |
+| S4 | После переоткрытия файла валидная бронь читается; отклонённые запросы не оставили строк. |
+| S5 | После переоткрытия `list_bookings` для комнаты не смешивает записи других комнат. |
+| S6 | Два параллельных запроса через разные соединения к одному файлу: одна бронь и один `BookingConflictError`. |
+
+Системные тесты подключают `SqliteBookingRepository` к `BookingService` напрямую; Notification Service заменён `create_autospec`.
