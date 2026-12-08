@@ -1,3 +1,4 @@
+from .app import create_service
 from .errors import (
     BookingCancellationError,
     BookingConflictError,
@@ -24,4 +25,5 @@ __all__ = [
     "InvalidBookingTimeError",
     "RoomNotFoundError",
     "SqliteBookingRepository",
+    "create_service",
 ]
