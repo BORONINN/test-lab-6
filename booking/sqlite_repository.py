@@ -2,9 +2,15 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import datetime
 
-from .errors import BookingConflictError, RoomNotFoundError
+from .errors import (
+    BookingCancellationError,
+    BookingConflictError,
+    BookingNotFoundError,
+    RoomNotFoundError,
+)
 from .models import Booking, BookingStatus
 
 _SCHEMA = """
@@ -53,7 +59,35 @@ class SqliteBookingRepository:
     def update_status(
         self, booking_id: str, expected_status: BookingStatus, new_status: BookingStatus
     ) -> Booking:
-        raise NotImplementedError("SQLite status updates are delivered in PR 4.")
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT id, room_id, user_id, start_at, end_at, status "
+                "FROM bookings WHERE id = ?",
+                (booking_id,),
+            ).fetchone()
+            if row is None:
+                raise BookingNotFoundError(f"Unknown booking: {booking_id}")
+
+            booking = _row_to_booking(row)
+            if booking.status is not expected_status:
+                raise BookingCancellationError("The booking status has changed.")
+            if new_status is BookingStatus.ACTIVE:
+                raise ValueError("Status updates cannot reactivate a booking.")
+
+            conn.execute(
+                "UPDATE bookings SET status = ? WHERE id = ?",
+                (new_status.value, booking_id),
+            )
+            updated = replace(booking, status=new_status)
+            conn.commit()
+            return updated
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def add(self, booking: Booking) -> None:
         conn = self._connect()
