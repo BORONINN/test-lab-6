@@ -1,5 +1,6 @@
 import os
 import tempfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from threading import Barrier
@@ -7,6 +8,8 @@ from unittest import TestCase
 from unittest.mock import create_autospec
 
 from booking import (
+    Booking,
+    BookingCancellationError,
     BookingConflictError,
     BookingService,
     BookingStatus,
@@ -28,19 +31,40 @@ class SqliteSystemTests(TestCase):
         self.repository = SqliteBookingRepository(
             self.database_path, room_ids=["room1", "room2"]
         )
+        self.notifications = create_autospec(NotificationService, instance=True)
 
     def _remove_database(self) -> None:
         if os.path.exists(self.database_path):
             os.remove(self.database_path)
 
-    def _service(self, repository: SqliteBookingRepository) -> BookingService:
+    def _service(
+        self,
+        repository: SqliteBookingRepository,
+        clock: Callable[[], datetime] = lambda: at(9),
+    ) -> BookingService:
         return BookingService(
             repository,
-            notification_service=create_autospec(NotificationService, instance=True),
+            clock=clock,
+            notification_service=self.notifications,
         )
 
     def _reopen(self) -> SqliteBookingRepository:
         return SqliteBookingRepository.reopen(self.database_path)
+
+    def test_s1_cancelled_interval_can_be_booked_again(self) -> None:
+        service = self._service(self.repository)
+        first = service.create_booking("room1", "user1", at(10), at(11))
+
+        cancelled = service.cancel_booking(first.id, "user1")
+        with self.assertRaises(BookingCancellationError):
+            service.cancel_booking(first.id, "user1")
+        second = service.create_booking("room1", "user2", at(10), at(11))
+
+        self.assertNotEqual(first.id, second.id)
+        self.assertEqual(service.get_booking(first.id).status, BookingStatus.CANCELLED)
+        self.assertEqual(service.get_booking(second.id).status, BookingStatus.ACTIVE)
+        self.assertCountEqual(service.list_bookings("room1"), [cancelled, second])
+        self.assertEqual(self.notifications.notify_booking_created.call_count, 2)
 
     def test_s2_overlap_rejected_adjacent_and_other_room_booked(self) -> None:
         service = self._service(self.repository)
@@ -54,6 +78,26 @@ class SqliteSystemTests(TestCase):
 
         self.assertEqual(service.get_booking(first.id).status, BookingStatus.ACTIVE)
         self.assertEqual(len({first.id, adjacent.id, other_room.id}), 3)
+
+    def test_s3_forbidden_cancellation_keeps_booking_active(self) -> None:
+        booking = self._service(self.repository).create_booking(
+            "room1", "user1", at(10), at(11)
+        )
+
+        for user_id, now in (
+            ("user2", at(9)),
+            ("user1", at(10)),
+            ("user1", at(10, 1)),
+        ):
+            with self.subTest(user_id=user_id, now=now):
+                service = self._service(self.repository, clock=lambda: now)
+
+                with self.assertRaises(BookingCancellationError):
+                    service.cancel_booking(booking.id, user_id)
+
+                saved = service.get_booking(booking.id)
+                self.assertEqual(saved, booking)
+                self.assertEqual(saved.status, BookingStatus.ACTIVE)
 
     def test_s4_persisted_booking_survives_reopen_rejected_requests_leave_no_rows(self) -> None:
         service = self._service(self.repository)
@@ -101,3 +145,48 @@ class SqliteSystemTests(TestCase):
         self.assertEqual(len(persisted), 1)
         self.assertEqual(sum(1 for result in results if result is not None), 1)
         self.assertEqual(sum(1 for result in results if result is None), 1)
+
+    def test_s7_cancelled_booking_survives_reopen(self) -> None:
+        service = self._service(self.repository)
+        booking = service.create_booking("room1", "user1", at(10), at(11))
+        cancelled = service.cancel_booking(booking.id, "user1")
+
+        read_service = self._service(self._reopen())
+        saved = read_service.get_booking(booking.id)
+
+        self.assertEqual(saved, cancelled)
+        self.assertEqual(saved.status, BookingStatus.CANCELLED)
+
+    def test_s8_concurrent_cancellation_succeeds_once(self) -> None:
+        booking = self._service(self.repository).create_booking(
+            "room1", "user1", at(10), at(11)
+        )
+        before_update = Barrier(2, timeout=5)
+
+        def clock() -> datetime:
+            before_update.wait()
+            return at(9)
+
+        def try_cancel(user_id: str) -> Booking | BookingCancellationError:
+            repository = self._reopen()
+            service = self._service(repository, clock=clock)
+            try:
+                return service.cancel_booking(booking.id, user_id)
+            except BookingCancellationError as error:
+                return error
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(try_cancel, ["user1", "user1"]))
+
+        successful = [result for result in results if isinstance(result, Booking)]
+        errors = [
+            result for result in results if isinstance(result, BookingCancellationError)
+        ]
+        read_service = self._service(self._reopen())
+        saved = read_service.get_booking(booking.id)
+
+        self.assertEqual(len(successful), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(saved.status, BookingStatus.CANCELLED)
+        self.assertEqual(successful, [saved])
+        self.assertEqual(read_service.list_bookings("room1"), [saved])
